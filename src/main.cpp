@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+#include <server.h>
+
 #define MPU_ADDR 0x68
 
 // MPU-6500 registers
@@ -15,17 +17,15 @@
 #define MOTOR_B_IN1 5
 #define MOTOR_B_IN2 6
 
-// PWM Configurations for ESP32-C3
-#define PWM_FREQ      5000
+// PWM Configurations for ESP32-C3 Supermini
+#define PWM_FREQ      20000
 #define PWM_RES       8      // 8-bit resolution (0-255)
 #define CH_A1         0
 #define CH_A2         1
 #define CH_B1         2
 #define CH_B2         3
 
-/* =========================================================================
- * PID TUNING & MOTOR CONFIGURATION GUIDE
- * =========================================================================
+/* PID TUNING & MOTOR CONFIGURATION GUIDE
  * 1. MOTOR_B_DIRECTION: If the motors spin in opposite directions (spinning 
  * in circles), flip this between 1 and -1.
  * 2. MOTOR_GLOBAL_DIR: If BOTH motors move the wrong way (e.g., robot falls 
@@ -37,17 +37,17 @@
  * 5. Kd (Derivative): Increase this after Kp is set to dampen and smo[[[[[[;;.......;/oth 
  * out that violent shaking.
  * 6. Ki (Integral): Use a tiny value last to stop any slow, drifting leans.
- * ========================================================================= */
-float Kp = 45.0;              // Proportional gain
-float Ki = 0.0;               // Integral gain
-float Kd = 4.0;               // Derivative gain
+ */
 
-int MOTOR_MIN_SPEED = 100;     // Minimum PWM to overcome physical motor friction
-int MOTOR_GLOBAL_DIR = -1;     // Global direction modifier (1 or -1)a
-int MOTOR_B_DIRECTION = -1;   // Inverts Motor B relative to Motor A (1 or -1)
+/*adj*/ float Kp = 35.0;              // Proportional gain
+/*adj*/ float Ki = 0.0;               // Integral gain
+/*adj*/ float Kd = 4.0;               // Derivative gain
+
+/*adj*/ int MOTOR_MIN_SPEED = 65;     // Minimum PWM to overcome physical motor friction
+/*adj*/ int MOTOR_GLOBAL_DIR = -1;     // Global direction modifier (1 or -1)a
 
 // Target angle (Adjust this until your robot stands perfectly vertical)
-float targetAngle = 0.0;     // Center of gravity is rarely exactly 0.0 degrees
+/*adj*/ float targetAngle = -1.5;     // Center of gravity is rarely exactly 0.0 degrees
 
 // Filter and PID Variables 
 float robotAngle = 0.0;
@@ -83,7 +83,6 @@ void setup() {
   Serial.begin(115200);
   delay(1000);
 
-  // Initialize I2C (Pins 8 and 9)
   Wire.begin(8, 9);        
   Wire.setClock(400000);     // 400kHz Fast Mode
 
@@ -94,7 +93,7 @@ void setup() {
   uint8_t whoami = readRegister(WHO_AM_I);
   if (whoami != 0x70) {
     Serial.println("MPU-6500 not detected.");
-    while (1);
+    // while (1);
   }
   Serial.println("MPU-6500 OK");
 
@@ -111,9 +110,12 @@ void setup() {
   ledcAttachPin(MOTOR_B_IN2, CH_B2);
 
   lastTime = micros();
+	control_server::begin();
 }
 
 void loop() {
+	control_server::loop();
+
   // --- 1. Timing Calculation ---
   unsigned long currentTime = micros();
   float dt = (currentTime - lastTime) / 1000000.0; 
@@ -165,15 +167,10 @@ void loop() {
     // Motor A drives Forward
     ledcWrite(CH_A1, motorSpeed);
     ledcWrite(CH_A2, 0);
-    
-    // Motor B drives Forward (accounting for inverted configuration)
-    if (MOTOR_B_DIRECTION == 1) {
-      ledcWrite(CH_B1, motorSpeed);
-      ledcWrite(CH_B2, 0);
-    } else {
-      ledcWrite(CH_B1, 0);
-      ledcWrite(CH_B2, motorSpeed);
-    }
+
+    // Motor B drives Forward 
+    ledcWrite(CH_B1, motorSpeed);
+    ledcWrite(CH_B2, 0);
   } 
   else if (pidOutput < 0) {
     motorSpeed = map(abs((int)pidOutput), 0, 255, MOTOR_MIN_SPEED, 255);
@@ -183,14 +180,9 @@ void loop() {
     ledcWrite(CH_A1, 0);
     ledcWrite(CH_A2, motorSpeed);
     
-    // Motor B drives Backward (accounting for inverted configuration)
-    if (MOTOR_B_DIRECTION == 1) {
-      ledcWrite(CH_B1, 0);
-      ledcWrite(CH_B2, motorSpeed);
-    } else {
-      ledcWrite(CH_B1, motorSpeed);
-      ledcWrite(CH_B2, 0);
-    }
+    // Motor B drives Backward
+    ledcWrite(CH_B1, 0);
+    ledcWrite(CH_B2, motorSpeed);
   } 
   else {
     // Stop completely
@@ -198,7 +190,7 @@ void loop() {
     ledcWrite(CH_B1, 0);   ledcWrite(CH_B2, 0);
   }
 
-  // Debugging output
+  // For debugging 
   Serial.print("Angle: "); Serial.print(robotAngle);
   Serial.print(" | Target: "); Serial.print(targetAngle);
   Serial.print(" | Motor Speed: "); Serial.println(motorSpeed);
